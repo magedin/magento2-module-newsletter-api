@@ -241,6 +241,12 @@ class NewsletterManagement implements NewsletterManagementInterface
             $subscriber = $this->subscriberFactory->create();
             $subscriber->setData($data);
 
+            if (!$subscriber->getId()) {
+                throw new LocalizedException(
+                    __('This email address is not subscribed.')
+                );
+            }
+
             $subscriber = $this->subscriptionManager
                 ->unsubscribe($email, (int) $store->getId(), $subscriber->getSubscriberConfirmCode());
             $message = $this->getSubscriptionMessage((int) $subscriber->getStatus());

@@ -22,14 +22,14 @@ interface NewsletterSubscriptionInterface
     /**
      * Constants for keys of data array.
      */
-    const SUBSCRIPTION_ID = 'subscription_id';
-    const EMAIL = 'email';
-    const STATUS = 'status';
+    public const SUBSCRIPTION_ID = 'subscription_id';
+    public const EMAIL = 'email';
+    public const STATUS = 'status';
 
     /**
      * Set ID
      *
-     * set the internal id of the entity
+     * Set the internal id of the entity
      *
      * @param int $subscriberId
      * @return $this
@@ -39,7 +39,7 @@ interface NewsletterSubscriptionInterface
     /**
      * Set E-Mail Address
      *
-     * set the e-mail address of the subscriber
+     * Set the e-mail address of the subscriber
      *
      * @param string $email
      * @return $this
@@ -49,10 +49,9 @@ interface NewsletterSubscriptionInterface
     /**
      * Set status
      *
-     * set the state of the subscription
+     * Set the state of the subscription
      *
-     * @param int
-     *
+     * @param int $status
      * @return $this
      */
     public function setStatus(int $status): self;
@@ -60,7 +59,7 @@ interface NewsletterSubscriptionInterface
     /**
      * Get ID
      *
-     * get the internal id of the subscription entity
+     * Get the internal id of the subscription entity
      *
      * @return int
      */
@@ -69,7 +68,7 @@ interface NewsletterSubscriptionInterface
     /**
      * Get E-Mail Address
      *
-     * get the email address of the subscriber
+     * Get the email address of the subscriber
      *
      * @return string
      */
@@ -78,16 +77,16 @@ interface NewsletterSubscriptionInterface
     /**
      * Get status
      *
-     * get the status of the subscription
+     * Get the status of the subscription
      *
      * @return int
      */
     public function getStatus(): int;
 
     /**
-     * Get status
+     * Get status description
      *
-     * get the status of the subscription
+     * Get the status as text: subscribed, not_active, unsubscribed, unconfirmed or unknown
      *
      * @return string
      */

@@ -28,7 +28,8 @@ interface NewsletterManagementInterface
      * @param int $customerId
      * @param int|null $storeId
      *
-     * @return \MagedIn\NewsletterApi\Api\Data\NewsletterSubscriptionInterface;
+     * @return \MagedIn\NewsletterApi\Api\Data\NewsletterSubscriptionInterface
+     * @throws \Magento\Framework\Exception\LocalizedException
      */
     public function getSubscriptionByCustomerId(int $customerId, ?int $storeId = null): NewsletterSubscriptionInterface;
 

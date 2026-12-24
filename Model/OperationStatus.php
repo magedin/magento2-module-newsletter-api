@@ -18,11 +18,10 @@ use MagedIn\NewsletterApi\Api\Data\OperationStatusInterface;
 use Magento\Framework\DataObject;
 
 /**
- * DocBlock for OperationStatus class.
+ * Result of an operation.
  */
 class OperationStatus extends DataObject implements OperationStatusInterface
 {
-
     /**
      * @inheritDoc
      */

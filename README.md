@@ -7,6 +7,7 @@ REST endpoints to subscribe, unsubscribe and read the newsletter status of custo
 - Customers manage their own subscription with their token.
 - Guests subscribe and unsubscribe by email.
 - Integrations manage the subscription of any customer with an admin or integration token.
+- Optional protection of the endpoints without a token: email confirmation, request limit, reCAPTCHA and neutral answers.
 - Every store view is supported, and the newsletter settings of Magento are respected.
 - Messages in English and Brazilian Portuguese.
 
@@ -31,13 +32,40 @@ Copy the files to `app/code/MagedIn/NewsletterApi` and run the two `bin/magento`
 
 ## Configuration
 
-The extension has no settings of its own. It follows **Stores > Configuration > Customers > Newsletter**:
+All the settings are in **Stores > Configuration > Customers > Newsletter**. The extension follows these settings of
+Magento:
 
 | Setting | Effect on the API |
 | --- | --- |
 | Enabled | When it is off, nobody can subscribe. Unsubscribing still works. |
 | Allow Guest Subscription | When it is off, guests cannot subscribe. They can still unsubscribe. |
 | Need to Confirm | When it is on, the subscription waits until the person opens the link sent by email. |
+
+### Guest protection
+
+The group **Newsletter API: Guest Protection** applies to the two endpoints that work without a token. Everything is off
+by default, and each setting can have its own value in each website.
+
+| Setting | Effect |
+| --- | --- |
+| Confirm Unsubscription by Email | The guest receives an email with a link, and is unsubscribed only after opening it. |
+| Confirmation Email Template | The email above. Create your own version in **Marketing > Email Templates**. |
+| Requests per Hour for Each IP Address | More requests than this receive HTTP status 429. Use 0 for no limit. |
+| Require reCAPTCHA | The request needs a valid token in the `X-ReCaptcha` header. |
+| Same Answer for Every Email Address | The answer does not reveal who is subscribed or has an account. |
+
+Before you turn on the limit or reCAPTCHA:
+
+- Behind a proxy or CDN, the web server must pass the IP address of the visitor to Magento. Otherwise, all visitors share
+  the same limit.
+- reCAPTCHA works only when **Security > Google reCAPTCHA Storefront > Enable for Newsletter Subscription** is set, with
+  its keys. Without that, requests are accepted without a token.
+- With reCAPTCHA, send the request to an address of the website of the subscription. `/rest/all`, SOAP and a `store_id`
+  of another website are refused.
+- Asynchronous and bulk requests (`/rest/async`) carry no IP address or token, so the limit and reCAPTCHA refuse them
+  when they run.
+
+### Permissions
 
 Admin and integration tokens need the permission **Marketing > Communications > Newsletter Subscribers**.
 
@@ -68,8 +96,9 @@ All addresses start with `/rest`, such as `https://example.com/rest/V1/newslette
 | Subscribe | `POST /V1/newsletter/guest-subscription` | `{"email": "jane@example.com", "store_id": 1}` |
 | Unsubscribe | `POST /V1/newsletter/guest-subscription/delete` | `{"email": "jane@example.com", "store_id": 1}` |
 
-These two endpoints are public. Limit the number of requests to them in your web server or firewall. An email that
-belongs to a customer account is refused, and the customer must use the endpoints with a token.
+These two endpoints are public. See [Guest protection](#guest-protection) to limit and confirm their requests.
+
+An email that belongs to a customer account is refused, and the customer must use the endpoints with a token.
 
 ### Store view
 
@@ -97,12 +126,17 @@ Subscribing and unsubscribing return:
 {"success": true, "message": "Thank you for your subscription."}
 ```
 
-A refused operation also answers with HTTP status 200, so check `success`.
+A refused operation also answers with HTTP status 200, so check `success`. The guest protection has two exceptions: status
+429 when the limit is reached, and status 400 when the reCAPTCHA token is missing or wrong.
 
 ## Technical implementation
 
 `Api\NewsletterManagementInterface` is the service behind all the endpoints. It checks the request and uses Magento's
 `SubscriptionManagerInterface`, so the usual emails and events of the newsletter still happen.
+
+The guest protection is in `Service\GuestRequestValidator` (limit and reCAPTCHA rules), `Service\RequestCounter` (counts
+kept in the Magento cache, with the IP address hashed) and `Service\UnsubscribeConfirmationSender`. The reCAPTCHA check
+itself is done by Magento. Cleaning the cache restarts the counts.
 
 ## Customization
 
@@ -113,6 +147,9 @@ Write plugins for `MagedIn\NewsletterApi\Api\NewsletterManagementInterface`.
 - **`The consumer isn't authorized`**: the token is missing, expired or without the permission above.
 - **`This account cannot be subscribed or unsubscribed at this moment`**: the email belongs to a customer account. Use
   the endpoints with a token.
+- **HTTP status 429**: the IP address reached the limit of requests per hour. If everyone gets it, the web server is not
+  passing the IP address of the visitor.
+- **`ReCaptcha validation failed, please try again`**: the `X-ReCaptcha` header is missing, or its token expired.
 - **`Something went wrong with the subscription`**: the details are in `var/log/system.log`.
 
 ## Support

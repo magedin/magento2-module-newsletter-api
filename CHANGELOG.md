@@ -20,10 +20,12 @@
 
 - Magento 2.4.0 or later is required. The extension never worked in 2.3, which does not have the classes it uses.
 - The constructor of `Model\NewsletterManagement` depends on `SubscriptionManagerInterface`, on Magento's email
-  validator and on a logger. Its validation methods are now private.
+  validator, on a logger and on the new `Model\Config` and `Service` classes. Its validation methods are now private.
 
 ### Added
 
+- Optional protection for the endpoints without a token, off by default: confirmation of the unsubscription by email, a
+  limit of requests per hour for each IP address, reCAPTCHA, and the same answer for every email address.
 - Unit tests and the Brazilian Portuguese translation.
 
 ## 1.0.1

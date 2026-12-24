@@ -43,4 +43,20 @@ class SubscriberFake extends Subscriber
     {
         return $this->setStatus(self::STATUS_UNSUBSCRIBED);
     }
+
+    /**
+     * @inheritdoc
+     */
+    public function getUnsubscriptionLink()
+    {
+        return 'https://example.com/unsubscribe/' . $this->getCode();
+    }
+
+    /**
+     * @inheritdoc
+     */
+    public function randomSequence($length = 32)
+    {
+        return 'random';
+    }
 }

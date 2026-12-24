@@ -20,18 +20,21 @@ use MagedIn\NewsletterApi\Api\Data\OperationStatusInterface;
 use MagedIn\NewsletterApi\Api\Data\OperationStatusInterfaceFactory;
 use Magento\Customer\Api\AccountManagementInterface as CustomerAccountManagement;
 use Magento\Customer\Api\CustomerRepositoryInterface;
-use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\MailException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Validator\EmailAddress as EmailAddressValidator;
+use Magento\Framework\Webapi\Exception as WebapiException;
 use Magento\Newsletter\Model\ResourceModel\Subscriber as SubscriberResource;
 use Magento\Newsletter\Model\Subscriber;
 use Magento\Newsletter\Model\SubscriberFactory;
 use Magento\Newsletter\Model\SubscriptionManagerInterface;
-use Magento\Store\Model\ScopeInterface;
+use Magento\Store\Api\Data\StoreInterface;
 use Psr\Log\LoggerInterface;
 use MagedIn\NewsletterApi\Api\Data\NewsletterSubscriptionInterfaceFactory;
 use MagedIn\NewsletterApi\Api\NewsletterManagementInterface;
+use MagedIn\NewsletterApi\Service\GuestRequestValidator;
+use MagedIn\NewsletterApi\Service\UnsubscribeConfirmationSender;
 
 /**
  * Class NewsletterManagement
@@ -40,8 +43,6 @@ use MagedIn\NewsletterApi\Api\NewsletterManagementInterface;
  */
 class NewsletterManagement implements NewsletterManagementInterface
 {
-    private const XML_PATH_NEWSLETTER_ACTIVE = 'newsletter/general/active';
-
     /**
      * @var SubscriberFactory
      */
@@ -53,9 +54,9 @@ class NewsletterManagement implements NewsletterManagementInterface
     private CustomerAccountManagement $customerAccountManagement;
 
     /**
-     * @var ScopeConfigInterface
+     * @var Config
      */
-    private ScopeConfigInterface $scopeConfig;
+    private Config $config;
 
     /**
      * @var NewsletterSubscriptionInterfaceFactory
@@ -98,10 +99,20 @@ class NewsletterManagement implements NewsletterManagementInterface
     private LoggerInterface $logger;
 
     /**
+     * @var GuestRequestValidator
+     */
+    private GuestRequestValidator $guestRequestValidator;
+
+    /**
+     * @var UnsubscribeConfirmationSender
+     */
+    private UnsubscribeConfirmationSender $unsubscribeConfirmationSender;
+
+    /**
      * NewsletterManagement constructor.
      *
      * @param SubscriberFactory $subscriberFactory
-     * @param ScopeConfigInterface $scopeConfig
+     * @param Config $config
      * @param CustomerAccountManagement $customerAccountManagement
      * @param NewsletterSubscriptionInterfaceFactory $newsletterSubscriptionFactory
      * @param SubscriptionManagerInterface $subscriptionManager
@@ -111,10 +122,12 @@ class NewsletterManagement implements NewsletterManagementInterface
      * @param OperationStatusInterfaceFactory $operationStatusFactory
      * @param CustomerRepositoryInterface $customerRepository
      * @param LoggerInterface $logger
+     * @param GuestRequestValidator $guestRequestValidator
+     * @param UnsubscribeConfirmationSender $unsubscribeConfirmationSender
      */
     public function __construct(
         SubscriberFactory $subscriberFactory,
-        ScopeConfigInterface $scopeConfig,
+        Config $config,
         CustomerAccountManagement $customerAccountManagement,
         NewsletterSubscriptionInterfaceFactory $newsletterSubscriptionFactory,
         SubscriptionManagerInterface $subscriptionManager,
@@ -123,11 +136,13 @@ class NewsletterManagement implements NewsletterManagementInterface
         EmailAddressValidator $emailAddressValidator,
         OperationStatusInterfaceFactory $operationStatusFactory,
         CustomerRepositoryInterface $customerRepository,
-        LoggerInterface $logger
+        LoggerInterface $logger,
+        GuestRequestValidator $guestRequestValidator,
+        UnsubscribeConfirmationSender $unsubscribeConfirmationSender
     ) {
         $this->subscriberFactory = $subscriberFactory;
         $this->customerAccountManagement = $customerAccountManagement;
-        $this->scopeConfig = $scopeConfig;
+        $this->config = $config;
         $this->newsletterSubscriptionFactory = $newsletterSubscriptionFactory;
         $this->subscriptionManager = $subscriptionManager;
         $this->subscriberResource = $subscriberResource;
@@ -136,6 +151,8 @@ class NewsletterManagement implements NewsletterManagementInterface
         $this->operationStatusFactory = $operationStatusFactory;
         $this->customerRepository = $customerRepository;
         $this->logger = $logger;
+        $this->guestRequestValidator = $guestRequestValidator;
+        $this->unsubscribeConfirmationSender = $unsubscribeConfirmationSender;
     }
 
     /**
@@ -206,23 +223,29 @@ class NewsletterManagement implements NewsletterManagementInterface
         try {
             $email = trim($email);
             $store = $this->storeResolver->resolve($storeId);
-            $websiteId = (int) $store->getWebsiteId();
 
+            $this->guestRequestValidator->validate($store);
             $this->validateEmail($email);
             $this->validateNewsletterActive((int) $store->getId());
             $this->validateGuestSubscription((int) $store->getId());
-            $this->validateGuestEmail($email, $websiteId);
-
-            $subscriber = $this->loadSubscriber($this->subscriberResource->loadBySubscriberEmail($email, $websiteId));
-            if ($subscriber->getId() && (int) $subscriber->getStatus() === Subscriber::STATUS_SUBSCRIBED) {
-                throw new LocalizedException(__('This email address is already subscribed.'));
-            }
-
-            $subscriber = $this->subscriptionManager->subscribe($email, (int) $store->getId());
-            return $this->getResponseData(true, $this->getSubscriptionMessage((int) $subscriber->getStatus()));
+        } catch (WebapiException $exception) {
+            throw $exception;
         } catch (Exception $exception) {
             return $this->getResponseData(false, $this->handleException($exception));
         }
+
+        try {
+            $response = $this->getResponseData(true, $this->subscribeGuest($email, $store));
+        } catch (Exception $exception) {
+            $response = $this->getResponseData(false, $this->handleException($exception));
+        }
+        if ($this->config->isNeutralAnswerEnabled((int) $store->getWebsiteId())) {
+            return $this->getResponseData(
+                true,
+                (string) __('If this email address can be subscribed, a message will be sent to it.')
+            );
+        }
+        return $response;
     }
 
     /**
@@ -233,29 +256,88 @@ class NewsletterManagement implements NewsletterManagementInterface
         try {
             $email = trim($email);
             $store = $this->storeResolver->resolve($storeId);
-            $websiteId = (int) $store->getWebsiteId();
 
             /**
              * Neither "Enabled" nor "Allow Guest Subscription" is checked here. They stop new subscriptions,
              * but whoever is already subscribed must always be able to leave.
              */
+            $this->guestRequestValidator->validate($store);
             $this->validateEmail($email);
-            $this->validateGuestEmail($email, $websiteId);
-
-            $subscriber = $this->loadSubscriber($this->subscriberResource->loadBySubscriberEmail($email, $websiteId));
-            if (!$subscriber->getId()) {
-                throw new LocalizedException(__('This email address is not subscribed.'));
-            }
-
-            $subscriber = $this->subscriptionManager->unsubscribe(
-                $email,
-                (int) $store->getId(),
-                (string) $subscriber->getSubscriberConfirmCode()
-            );
-            return $this->getResponseData(true, $this->getSubscriptionMessage((int) $subscriber->getStatus()));
+        } catch (WebapiException $exception) {
+            throw $exception;
         } catch (Exception $exception) {
             return $this->getResponseData(false, $this->handleException($exception));
         }
+
+        try {
+            $response = $this->getResponseData(true, $this->unsubscribeGuest($email, $store));
+        } catch (Exception $exception) {
+            $response = $this->getResponseData(false, $this->handleException($exception));
+        }
+        if ($this->config->isNeutralAnswerEnabled((int) $store->getWebsiteId())) {
+            return $this->getResponseData(
+                true,
+                (string) __('If this email address is subscribed as a guest, a message will be sent to it.')
+            );
+        }
+        return $response;
+    }
+
+    /**
+     * Subscribe an email address without an account.
+     *
+     * @param string $email
+     * @param StoreInterface $store
+     *
+     * @return string The message for the guest.
+     * @throws LocalizedException
+     */
+    private function subscribeGuest(string $email, StoreInterface $store): string
+    {
+        $websiteId = (int) $store->getWebsiteId();
+        $this->validateGuestEmail($email, $websiteId);
+
+        $subscriber = $this->loadSubscriber($this->subscriberResource->loadBySubscriberEmail($email, $websiteId));
+        if ($subscriber->getId() && (int) $subscriber->getStatus() === Subscriber::STATUS_SUBSCRIBED) {
+            throw new LocalizedException(__('This email address is already subscribed.'));
+        }
+
+        $subscriber = $this->subscriptionManager->subscribe($email, (int) $store->getId());
+        return $this->getSubscriptionMessage((int) $subscriber->getStatus());
+    }
+
+    /**
+     * Unsubscribe an email address without an account, or send the link to unsubscribe when it is required.
+     *
+     * @param string $email
+     * @param StoreInterface $store
+     *
+     * @return string The message for the guest.
+     * @throws LocalizedException
+     */
+    private function unsubscribeGuest(string $email, StoreInterface $store): string
+    {
+        $websiteId = (int) $store->getWebsiteId();
+        $this->validateGuestEmail($email, $websiteId);
+
+        $subscriber = $this->loadSubscriber($this->subscriberResource->loadBySubscriberEmail($email, $websiteId));
+        if (!$subscriber->getId()) {
+            throw new LocalizedException(__('This email address is not subscribed.'));
+        }
+
+        if ((int) $subscriber->getStatus() !== Subscriber::STATUS_UNSUBSCRIBED
+            && $this->config->isUnsubscribeConfirmationRequired($websiteId)
+        ) {
+            $this->unsubscribeConfirmationSender->send($subscriber);
+            return (string) __('Open the link sent to this email address to unsubscribe.');
+        }
+
+        $subscriber = $this->subscriptionManager->unsubscribe(
+            $email,
+            (int) $store->getId(),
+            (string) $subscriber->getSubscriberConfirmCode()
+        );
+        return $this->getSubscriptionMessage((int) $subscriber->getStatus());
     }
 
     /**
@@ -346,7 +428,7 @@ class NewsletterManagement implements NewsletterManagementInterface
      */
     private function validateNewsletterActive(int $storeId): void
     {
-        if (!$this->scopeConfig->isSetFlag(self::XML_PATH_NEWSLETTER_ACTIVE, ScopeInterface::SCOPE_STORE, $storeId)) {
+        if (!$this->config->isNewsletterActive($storeId)) {
             throw new LocalizedException(__('The newsletter is not available in this store.'));
         }
     }
@@ -361,12 +443,7 @@ class NewsletterManagement implements NewsletterManagementInterface
      */
     private function validateGuestSubscription(int $storeId): void
     {
-        $isAllowed = $this->scopeConfig->isSetFlag(
-            Subscriber::XML_PATH_ALLOW_GUEST_SUBSCRIBE_FLAG,
-            ScopeInterface::SCOPE_STORE,
-            $storeId
-        );
-        if (!$isAllowed) {
+        if (!$this->config->isGuestSubscriptionAllowed($storeId)) {
             throw new LocalizedException(__('Create an account and try again'));
         }
     }
@@ -397,7 +474,7 @@ class NewsletterManagement implements NewsletterManagementInterface
      */
     private function handleException(Exception $exception): string
     {
-        if ($exception instanceof LocalizedException) {
+        if ($exception instanceof LocalizedException && !$exception instanceof MailException) {
             return (string) __('There was a problem with the subscription: %1', $exception->getMessage());
         }
         $this->logger->error($exception->getMessage(), ['exception' => $exception]);

@@ -17,16 +17,22 @@ namespace MagedIn\NewsletterApi\Test\Unit\Model;
 use MagedIn\NewsletterApi\Api\Data\NewsletterSubscriptionInterfaceFactory;
 use MagedIn\NewsletterApi\Api\Data\OperationStatusInterface;
 use MagedIn\NewsletterApi\Api\Data\OperationStatusInterfaceFactory;
+use MagedIn\NewsletterApi\Model\Config;
 use MagedIn\NewsletterApi\Model\NewsletterManagement;
 use MagedIn\NewsletterApi\Model\NewsletterSubscription;
 use MagedIn\NewsletterApi\Model\OperationStatus;
 use MagedIn\NewsletterApi\Model\StoreResolver;
+use MagedIn\NewsletterApi\Service\GuestRequestValidator;
+use MagedIn\NewsletterApi\Service\UnsubscribeConfirmationSender;
 use Magento\Customer\Api\AccountManagementInterface;
 use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Customer\Api\Data\CustomerInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\MailException;
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Framework\Phrase;
+use Magento\Framework\Webapi\Exception as WebapiException;
 use Magento\Framework\Validator\EmailAddress;
 use Magento\Newsletter\Model\ResourceModel\Subscriber as SubscriberResource;
 use Magento\Newsletter\Model\Subscriber;
@@ -49,6 +55,8 @@ class NewsletterManagementTest extends TestCase
     private const WEBSITE_ID = 5;
     private const CUSTOMER_ID = 10;
     private const EMAIL = 'guest@example.com';
+    private const CONFIRM = 'newsletter/magedin_api/confirm_unsubscribe';
+    private const NEUTRAL = 'newsletter/magedin_api/neutral_answer';
 
     /**
      * @var SubscriptionManagerInterface|MockObject
@@ -81,13 +89,25 @@ class NewsletterManagementTest extends TestCase
     private $logger;
 
     /**
-     * Store settings by path. Read only with the ID of the store view of the request.
+     * @var GuestRequestValidator|MockObject
+     */
+    private $guestRequestValidator;
+
+    /**
+     * @var UnsubscribeConfirmationSender|MockObject
+     */
+    private $confirmationSender;
+
+    /**
+     * Settings by path. Read only with the ID of the store view or of the website of the request.
      *
      * @var bool[]
      */
     private $config = [
         'newsletter/general/active' => true,
         Subscriber::XML_PATH_ALLOW_GUEST_SUBSCRIBE_FLAG => true,
+        self::CONFIRM => false,
+        self::NEUTRAL => false,
     ];
 
     /**
@@ -107,18 +127,22 @@ class NewsletterManagementTest extends TestCase
         $this->customerRepository = $this->createMock(CustomerRepositoryInterface::class);
         $this->logger = $this->createMock(LoggerInterface::class);
 
+        $this->guestRequestValidator = $this->createMock(GuestRequestValidator::class);
+        $this->confirmationSender = $this->createMock(UnsubscribeConfirmationSender::class);
+
         $scopeConfig = $this->createMock(ScopeConfigInterface::class);
         $scopeConfig->method('isSetFlag')->willReturnCallback(
             function (string $path, string $scope, $scopeId): bool {
-                $this->assertSame('store', $scope);
-                $this->assertSame(self::STORE_ID, $scopeId);
+                $isProtection = strpos($path, 'newsletter/magedin_api/') === 0;
+                $this->assertSame($isProtection ? 'website' : 'store', $scope);
+                $this->assertSame($isProtection ? self::WEBSITE_ID : self::STORE_ID, $scopeId);
                 return $this->config[$path];
             }
         );
 
         $this->management = new NewsletterManagement(
             $this->createFactory(SubscriberFactory::class, SubscriberFake::class),
-            $scopeConfig,
+            new Config($scopeConfig),
             $this->accountManagement,
             $this->createFactory(NewsletterSubscriptionInterfaceFactory::class, NewsletterSubscription::class),
             $this->subscriptionManager,
@@ -127,7 +151,9 @@ class NewsletterManagementTest extends TestCase
             new EmailAddress(),
             $this->createFactory(OperationStatusInterfaceFactory::class, OperationStatus::class),
             $this->customerRepository,
-            $this->logger
+            $this->logger,
+            $this->guestRequestValidator,
+            $this->confirmationSender
         );
     }
 
@@ -422,6 +448,142 @@ class NewsletterManagementTest extends TestCase
         $this->assertResult(false, $message, $this->management->unsubscribeByCustomerId(self::CUSTOMER_ID));
         $this->assertResult(false, $message, $this->management->subscribeByCustomerEmail(self::EMAIL));
         $this->assertResult(false, $message, $this->management->unsubscribeByCustomerEmail(self::EMAIL));
+    }
+
+    public function testGuestUnsubscribesOnlyByTheLinkWhenTheConfirmationIsRequired(): void
+    {
+        $this->useStore();
+        $this->useGuestEmail();
+        $this->config[self::CONFIRM] = true;
+        $this->subscriberResource->method('loadBySubscriberEmail')
+            ->willReturn($this->row(Subscriber::STATUS_SUBSCRIBED));
+        $this->confirmationSender->expects($this->once())->method('send')->with(
+            $this->callback(
+                static function (Subscriber $subscriber): bool {
+                    return $subscriber->getEmail() === self::EMAIL;
+                }
+            )
+        );
+        $this->subscriptionManager->expects($this->never())->method('unsubscribe');
+
+        $this->assertResult(
+            true,
+            'Open the link sent to this email address to unsubscribe.',
+            $this->management->unsubscribeByCustomerEmail(self::EMAIL)
+        );
+    }
+
+    public function testNoLinkIsSentToWhoAlreadyLeft(): void
+    {
+        $this->useStore();
+        $this->useGuestEmail();
+        $this->config[self::CONFIRM] = true;
+        $this->subscriberResource->method('loadBySubscriberEmail')
+            ->willReturn($this->row(Subscriber::STATUS_UNSUBSCRIBED));
+        $this->subscriptionManager->method('unsubscribe')
+            ->willReturn($this->subscriber(Subscriber::STATUS_UNSUBSCRIBED));
+        $this->confirmationSender->expects($this->never())->method('send');
+
+        $this->assertTrue($this->management->unsubscribeByCustomerEmail(self::EMAIL)->getSuccess());
+    }
+
+    public function testFailureToSendTheLinkIsLoggedAndReported(): void
+    {
+        $this->useStore();
+        $this->useGuestEmail();
+        $this->config[self::CONFIRM] = true;
+        $this->subscriberResource->method('loadBySubscriberEmail')
+            ->willReturn($this->row(Subscriber::STATUS_SUBSCRIBED));
+        $this->confirmationSender->method('send')
+            ->willThrowException(new MailException(new Phrase('Connection to smtp.internal refused')));
+        $this->logger->expects($this->once())->method('error');
+
+        $this->assertResult(
+            false,
+            'Something went wrong with the subscription. Please try again later.',
+            $this->management->unsubscribeByCustomerEmail(self::EMAIL)
+        );
+    }
+
+    public function testNeutralAnswerIsTheSameForEveryEmail(): void
+    {
+        $this->useStore();
+        $this->config[self::NEUTRAL] = true;
+        $this->accountManagement->method('isEmailAvailable')->willReturn(true);
+        $this->customerRepository->method('get')->willReturnCallback(
+            function (string $email): CustomerInterface {
+                if ($email === 'account@example.com') {
+                    return $this->createMock(CustomerInterface::class);
+                }
+                throw new NoSuchEntityException();
+            }
+        );
+        $this->subscriberResource->method('loadBySubscriberEmail')->willReturnCallback(
+            function (string $email): array {
+                if ($email === 'broken@example.com') {
+                    throw new RuntimeException('SQLSTATE');
+                }
+                return $email === self::EMAIL ? $this->row(Subscriber::STATUS_SUBSCRIBED) : [];
+            }
+        );
+        $this->subscriptionManager->expects($this->once())->method('subscribe')
+            ->with('new@example.com', self::STORE_ID)
+            ->willReturn($this->subscriber(Subscriber::STATUS_SUBSCRIBED));
+        $this->subscriptionManager->expects($this->once())->method('unsubscribe')
+            ->with(self::EMAIL, self::STORE_ID, 'code')
+            ->willReturn($this->subscriber(Subscriber::STATUS_UNSUBSCRIBED));
+
+        foreach (['new@example.com', self::EMAIL, 'account@example.com', 'broken@example.com'] as $email) {
+            $this->assertResult(
+                true,
+                'If this email address can be subscribed, a message will be sent to it.',
+                $this->management->subscribeByCustomerEmail($email)
+            );
+            $this->assertResult(
+                true,
+                'If this email address is subscribed as a guest, a message will be sent to it.',
+                $this->management->unsubscribeByCustomerEmail($email)
+            );
+        }
+        $this->assertFalse($this->management->subscribeByCustomerEmail('invalid')->getSuccess());
+    }
+
+    public function testRefusedGuestRequestChangesNothing(): void
+    {
+        $this->useStore();
+        $this->guestRequestValidator->expects($this->exactly(2))->method('validate')
+            ->willThrowException(new LocalizedException(new Phrase('Refused.')));
+        $this->subscriberResource->expects($this->never())->method('loadBySubscriberEmail');
+
+        $message = 'There was a problem with the subscription: Refused.';
+        $this->assertResult(false, $message, $this->management->subscribeByCustomerEmail(self::EMAIL));
+        $this->assertResult(false, $message, $this->management->unsubscribeByCustomerEmail(self::EMAIL));
+    }
+
+    public function testTooManyRequestsKeepTheHttpStatus(): void
+    {
+        $this->useStore();
+        $this->guestRequestValidator->method('validate')
+            ->willThrowException(new WebapiException(new Phrase('Too many'), 0, 429));
+
+        foreach (['subscribeByCustomerEmail', 'unsubscribeByCustomerEmail'] as $method) {
+            try {
+                $this->management->$method(self::EMAIL);
+                $this->fail('The exception was not thrown.');
+            } catch (WebapiException $exception) {
+                $this->assertSame(429, $exception->getHttpCode());
+            }
+        }
+    }
+
+    public function testCustomersAreNotLimitedByTheGuestProtection(): void
+    {
+        $this->useStore();
+        $this->guestRequestValidator->expects($this->never())->method('validate');
+        $this->subscriptionManager->method('subscribeCustomer')
+            ->willReturn($this->subscriber(Subscriber::STATUS_SUBSCRIBED));
+
+        $this->assertTrue($this->management->subscribeByCustomerId(self::CUSTOMER_ID)->getSuccess());
     }
 
     /**

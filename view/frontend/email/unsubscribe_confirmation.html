@@ -1,0 +1,13 @@
+<!--@subject {{trans "Confirm that you want to leave our newsletter"}} @-->
+<!--@vars {
+"var unsubscribe_link":"Unsubscription URL"
+} @-->
+
+{{template config_path="design/email/header_template"}}
+
+<p class="greeting">{{trans "We received a request to unsubscribe you from our newsletter."}}</p>
+<p>{{trans "To unsubscribe, open this link:"}}</p>
+<p><a href="{{var unsubscribe_link}}">{{var unsubscribe_link}}</a></p>
+<p>{{trans "If you did not ask for this, ignore this email and you will stay subscribed."}}</p>
+
+{{template config_path="design/email/footer_template"}}

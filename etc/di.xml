@@ -18,4 +18,10 @@
                 type="MagedIn\NewsletterApi\Model\NewsletterSubscription"/>
     <preference for="MagedIn\NewsletterApi\Api\Data\OperationStatusInterface"
                 type="MagedIn\NewsletterApi\Model\OperationStatus"/>
+
+    <!-- Optional: these modules of Magento may not be installed. -->
+    <type name="Magento\ReCaptchaNewsletter\Model\WebapiConfigProvider">
+        <plugin name="magedin_newsletter_api_protect_guest_endpoints"
+                type="MagedIn\NewsletterApi\Plugin\ReCaptcha\ProtectGuestEndpoints"/>
+    </type>
 </config>

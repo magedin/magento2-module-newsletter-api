@@ -5,9 +5,14 @@
     "require": {
         "php": "^7.4||^8.0",
         "magento/framework": "*",
+        "magento/module-config": "*",
         "magento/module-customer": "*",
+        "magento/module-email": "*",
         "magento/module-newsletter": "^100.4",
         "magento/module-store": "*"
+    },
+    "suggest": {
+        "magento/module-re-captcha-newsletter": "Needed to ask for a reCAPTCHA in the guest endpoints."
     },
     "license": [
         "OSL-3.0"

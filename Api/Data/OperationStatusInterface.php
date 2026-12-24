@@ -13,7 +13,7 @@
 namespace MagedIn\NewsletterApi\Api\Data;
 
 /**
- * DocBlock for OperationStatusInterface interface.
+ * Result of an operation.
  */
 interface OperationStatusInterface
 {
@@ -21,7 +21,7 @@ interface OperationStatusInterface
     public const FIELD_MESSAGE = 'message';
 
     /**
-     * DocBlock for method.
+     * Set whether the operation succeeded.
      *
      * @param bool $flag
      *
@@ -30,14 +30,14 @@ interface OperationStatusInterface
     public function setSuccess(bool $flag): self;
 
     /**
-     * DocBlock for method.
+     * Tell whether the operation succeeded.
      *
      * @return bool
      */
     public function getSuccess(): bool;
 
     /**
-     * DocBlock for method.
+     * Set the message for the user.
      *
      * @param string $message
      *
@@ -46,7 +46,7 @@ interface OperationStatusInterface
     public function setMessage(string $message): self;
 
     /**
-     * DocBlock for method.
+     * Get the message for the user.
      *
      * @return string
      */

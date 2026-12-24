@@ -10,6 +10,8 @@
  * @author    MagedIn Support <support@magedin.com>
  */
 
+declare(strict_types=1);
+
 namespace MagedIn\NewsletterApi\Model;
 
 use Magento\Framework\DataObject;
@@ -44,7 +46,7 @@ class NewsletterSubscription extends DataObject implements NewsletterSubscriptio
     /**
      * @inheritdoc
      */
-    public function setStatus($status): self
+    public function setStatus(int $status): self
     {
         $this->setData(self::STATUS, $status);
         return $this;
@@ -55,7 +57,7 @@ class NewsletterSubscription extends DataObject implements NewsletterSubscriptio
      */
     public function getSubscriberId(): int
     {
-        return $this->_getData(self::SUBSCRIPTION_ID);
+        return (int) $this->_getData(self::SUBSCRIPTION_ID);
     }
 
     /**
@@ -63,7 +65,7 @@ class NewsletterSubscription extends DataObject implements NewsletterSubscriptio
      */
     public function getEmail(): string
     {
-        return $this->_getData(self::EMAIL);
+        return (string) $this->_getData(self::EMAIL);
     }
 
     /**

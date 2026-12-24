@@ -16,10 +16,11 @@ namespace MagedIn\NewsletterApi\Model;
 
 use Magento\Framework\Exception\NoSuchEntityException;
 use Magento\Store\Api\Data\StoreInterface;
+use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 
 /**
- * DocBlock for StoreIdResolver class.
+ * Finds the store view of a request.
  */
 class StoreResolver
 {
@@ -38,18 +39,27 @@ class StoreResolver
     }
 
     /**
-     * DocBlock for method.
+     * Get the store view a subscription belongs to.
      *
-     * @param int|null $storeId
+     * The admin store (0) is never returned, because it has no subscribers of its own: no newsletter is sent to
+     * them. It is the current store of the requests made to /rest/all, and the default store view is used instead.
+     *
+     * @param int|null $storeId The current store view is used when it is not informed.
      *
      * @return StoreInterface
+     * @throws NoSuchEntityException When there is no store view with the informed ID.
      */
     public function resolve(?int $storeId = null): StoreInterface
     {
-        try {
-            return $this->storeManager->getStore($storeId);
-        } catch (NoSuchEntityException $e) {
-            return $this->storeManager->getDefaultStoreView();
+        $store = $this->storeManager->getStore($storeId);
+        if ((int) $store->getId() !== Store::DEFAULT_STORE_ID) {
+            return $store;
         }
+
+        $defaultStore = $this->storeManager->getDefaultStoreView();
+        if ($defaultStore === null) {
+            throw new NoSuchEntityException(__('There is no default store view.'));
+        }
+        return $defaultStore;
     }
 }

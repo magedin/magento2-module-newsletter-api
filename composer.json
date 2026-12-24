@@ -4,7 +4,10 @@
     "type": "magento2-module",
     "require": {
         "php": "^7.4||^8.0",
-        "magento/module-newsletter": "*"
+        "magento/framework": "*",
+        "magento/module-customer": "*",
+        "magento/module-newsletter": "^100.4",
+        "magento/module-store": "*"
     },
     "license": [
         "OSL-3.0"

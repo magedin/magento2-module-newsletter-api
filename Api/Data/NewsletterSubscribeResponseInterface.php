@@ -16,6 +16,9 @@ namespace MagedIn\NewsletterApi\Api\Data;
  * Interface NewsletterSubscribeResponseInterface
  *
  * Newsletter subscribe response
+ *
+ * @deprecated No endpoint returns it.
+ * @see \MagedIn\NewsletterApi\Api\Data\OperationStatusInterface
  */
 interface NewsletterSubscribeResponseInterface
 {

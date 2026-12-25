@@ -15,6 +15,10 @@
 - Email addresses follow the same rules as the storefront. Domains that Magento accepts are no longer refused.
 - Internal errors go to the log, and the response has a generic message.
 - Unsubscribing a customer without a subscription returned an empty message.
+- With accounts shared per website, a customer is subscribed and unsubscribed only in the website of the account. The
+  store view of another website is refused.
+- Simultaneous requests for the same person no longer create duplicate subscriptions.
+- Disabled store views accept no new subscriptions.
 
 ### Changed
 

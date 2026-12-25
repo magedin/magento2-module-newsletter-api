@@ -33,7 +33,9 @@ use Magento\Store\Api\Data\StoreInterface;
 use Psr\Log\LoggerInterface;
 use MagedIn\NewsletterApi\Api\Data\NewsletterSubscriptionInterfaceFactory;
 use MagedIn\NewsletterApi\Api\NewsletterManagementInterface;
+use MagedIn\NewsletterApi\Service\CustomerWebsiteValidator;
 use MagedIn\NewsletterApi\Service\GuestRequestValidator;
+use MagedIn\NewsletterApi\Service\SubscriptionLock;
 use MagedIn\NewsletterApi\Service\UnsubscribeConfirmationSender;
 
 /**
@@ -109,6 +111,16 @@ class NewsletterManagement implements NewsletterManagementInterface
     private UnsubscribeConfirmationSender $unsubscribeConfirmationSender;
 
     /**
+     * @var CustomerWebsiteValidator
+     */
+    private CustomerWebsiteValidator $customerWebsiteValidator;
+
+    /**
+     * @var SubscriptionLock
+     */
+    private SubscriptionLock $subscriptionLock;
+
+    /**
      * NewsletterManagement constructor.
      *
      * @param SubscriberFactory $subscriberFactory
@@ -124,6 +136,8 @@ class NewsletterManagement implements NewsletterManagementInterface
      * @param LoggerInterface $logger
      * @param GuestRequestValidator $guestRequestValidator
      * @param UnsubscribeConfirmationSender $unsubscribeConfirmationSender
+     * @param CustomerWebsiteValidator $customerWebsiteValidator
+     * @param SubscriptionLock $subscriptionLock
      */
     public function __construct(
         SubscriberFactory $subscriberFactory,
@@ -138,7 +152,9 @@ class NewsletterManagement implements NewsletterManagementInterface
         CustomerRepositoryInterface $customerRepository,
         LoggerInterface $logger,
         GuestRequestValidator $guestRequestValidator,
-        UnsubscribeConfirmationSender $unsubscribeConfirmationSender
+        UnsubscribeConfirmationSender $unsubscribeConfirmationSender,
+        CustomerWebsiteValidator $customerWebsiteValidator,
+        SubscriptionLock $subscriptionLock
     ) {
         $this->subscriberFactory = $subscriberFactory;
         $this->customerAccountManagement = $customerAccountManagement;
@@ -153,6 +169,8 @@ class NewsletterManagement implements NewsletterManagementInterface
         $this->logger = $logger;
         $this->guestRequestValidator = $guestRequestValidator;
         $this->unsubscribeConfirmationSender = $unsubscribeConfirmationSender;
+        $this->customerWebsiteValidator = $customerWebsiteValidator;
+        $this->subscriptionLock = $subscriptionLock;
     }
 
     /**
@@ -160,8 +178,11 @@ class NewsletterManagement implements NewsletterManagementInterface
      */
     public function getSubscriptionByCustomerId(int $customerId, ?int $storeId = null): NewsletterSubscriptionInterface
     {
-        $websiteId = (int) $this->storeResolver->resolve($storeId)->getWebsiteId();
-        $subscriber = $this->loadSubscriber($this->loadCustomerSubscription($customerId, $websiteId));
+        $store = $this->storeResolver->resolve($storeId);
+        $this->customerWebsiteValidator->validate($customerId, $store);
+        $subscriber = $this->loadSubscriber(
+            $this->loadCustomerSubscription($customerId, (int) $store->getWebsiteId())
+        );
 
         $subscription = $this->newsletterSubscriptionFactory->create();
         if (!$subscriber->getId()) {
@@ -181,9 +202,16 @@ class NewsletterManagement implements NewsletterManagementInterface
     {
         try {
             $store = $this->storeResolver->resolve($storeId);
-            $this->validateNewsletterActive((int) $store->getId());
+            $this->validateNewsletterActive($store);
+            $this->customerWebsiteValidator->validate($customerId, $store);
 
-            $subscriber = $this->subscriptionManager->subscribeCustomer($customerId, (int) $store->getId());
+            $subscriber = $this->subscriptionLock->execute(
+                (string) $customerId,
+                (int) $store->getWebsiteId(),
+                function () use ($customerId, $store): Subscriber {
+                    return $this->subscriptionManager->subscribeCustomer($customerId, (int) $store->getId());
+                }
+            );
             return $this->getResponseData(true, $this->getSubscriptionMessage((int) $subscriber->getStatus()));
         } catch (Exception $exception) {
             return $this->getResponseData(false, $this->handleException($exception));
@@ -197,6 +225,7 @@ class NewsletterManagement implements NewsletterManagementInterface
     {
         try {
             $store = $this->storeResolver->resolve($storeId);
+            $this->customerWebsiteValidator->validate($customerId, $store);
             $subscriber = $this->subscriptionManager->unsubscribeCustomer($customerId, (int) $store->getId());
             if (!$subscriber->getId()) {
                 return $this->getResponseData(true, (string) __('This account is not subscribed to the newsletter.'));
@@ -226,7 +255,7 @@ class NewsletterManagement implements NewsletterManagementInterface
 
             $this->guestRequestValidator->validate($store);
             $this->validateEmail($email);
-            $this->validateNewsletterActive((int) $store->getId());
+            $this->validateNewsletterActive($store);
             $this->validateGuestSubscription((int) $store->getId());
         } catch (WebapiException $exception) {
             throw $exception;
@@ -235,7 +264,13 @@ class NewsletterManagement implements NewsletterManagementInterface
         }
 
         try {
-            $response = $this->getResponseData(true, $this->subscribeGuest($email, $store));
+            $response = $this->getResponseData(true, $this->subscriptionLock->execute(
+                $email,
+                (int) $store->getWebsiteId(),
+                function () use ($email, $store): string {
+                    return $this->subscribeGuest($email, $store);
+                }
+            ));
         } catch (Exception $exception) {
             $response = $this->getResponseData(false, $this->handleException($exception));
         }
@@ -419,16 +454,16 @@ class NewsletterManagement implements NewsletterManagementInterface
     }
 
     /**
-     * Validates that the newsletter is enabled in the store view.
+     * Validates that the store view and its newsletter are enabled.
      *
-     * @param int $storeId
+     * @param StoreInterface $store
      *
      * @return void
      * @throws LocalizedException
      */
-    private function validateNewsletterActive(int $storeId): void
+    private function validateNewsletterActive(StoreInterface $store): void
     {
-        if (!$this->config->isNewsletterActive($storeId)) {
+        if (!$store->getIsActive() || !$this->config->isNewsletterActive((int) $store->getId())) {
             throw new LocalizedException(__('The newsletter is not available in this store.'));
         }
     }

@@ -14,6 +14,10 @@
         xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
     <default>
         <newsletter>
+            <!-- The same default as Magento, for versions of Magento without this setting. -->
+            <general>
+                <active>1</active>
+            </general>
             <magedin_api>
                 <confirm_unsubscribe>0</confirm_unsubscribe>
                 <confirm_unsubscribe_template>newsletter_magedin_api_confirm_unsubscribe_template</confirm_unsubscribe_template>

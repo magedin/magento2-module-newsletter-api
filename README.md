@@ -105,6 +105,9 @@ An email that belongs to a customer account is refused, and the customer must us
 `store_id` is optional in every operation. Without it, the store view comes from the address: `/rest/<store code>/V1/...`
 uses that store view, and `/rest/V1/...` uses the default one. The ID 0 and `/rest/all` also mean the default store view.
 
+When the customer accounts are shared per website, the store view must belong to the website of the customer. Integrations
+of a store with more than one website must inform the `store_id` or the store view in the address.
+
 ### Responses
 
 Reading returns:
@@ -134,6 +137,9 @@ A refused operation also answers with HTTP status 200, so check `success`. The g
 `Api\NewsletterManagementInterface` is the service behind all the endpoints. It checks the request and uses Magento's
 `SubscriptionManagerInterface`, so the usual emails and events of the newsletter still happen.
 
+`Service\SubscriptionLock` runs one subscription at a time for each person, so simultaneous requests do not create
+duplicates.
+
 The guest protection is in `Service\GuestRequestValidator` (limit and reCAPTCHA rules), `Service\RequestCounter` (counts
 kept in the Magento cache, with the IP address hashed) and `Service\UnsubscribeConfirmationSender`. The reCAPTCHA check
 itself is done by Magento. Cleaning the cache restarts the counts.
@@ -147,6 +153,7 @@ Write plugins for `MagedIn\NewsletterApi\Api\NewsletterManagementInterface`.
 - **`The consumer isn't authorized`**: the token is missing, expired or without the permission above.
 - **`This account cannot be subscribed or unsubscribed at this moment`**: the email belongs to a customer account. Use
   the endpoints with a token.
+- **`This account belongs to another website`**: inform a store view of the website of the customer.
 - **HTTP status 429**: the IP address reached the limit of requests per hour. If everyone gets it, the web server is not
   passing the IP address of the visitor.
 - **`ReCaptcha validation failed, please try again`**: the `X-ReCaptcha` header is missing, or its token expired.

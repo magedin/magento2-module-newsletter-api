@@ -24,7 +24,7 @@ bin/magento module:enable MagedIn_NewsletterApi
 bin/magento setup:upgrade
 ```
 
-In production mode, also run `bin/magento setup:di:compile`.
+In production mode, also run `bin/magento setup:di:compile` and `bin/magento setup:static-content:deploy`.
 
 ### Manual installation
 

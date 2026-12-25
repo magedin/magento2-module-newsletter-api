@@ -22,7 +22,9 @@ use MagedIn\NewsletterApi\Model\NewsletterManagement;
 use MagedIn\NewsletterApi\Model\NewsletterSubscription;
 use MagedIn\NewsletterApi\Model\OperationStatus;
 use MagedIn\NewsletterApi\Model\StoreResolver;
+use MagedIn\NewsletterApi\Service\CustomerWebsiteValidator;
 use MagedIn\NewsletterApi\Service\GuestRequestValidator;
+use MagedIn\NewsletterApi\Service\SubscriptionLock;
 use MagedIn\NewsletterApi\Service\UnsubscribeConfirmationSender;
 use Magento\Customer\Api\AccountManagementInterface;
 use Magento\Customer\Api\CustomerRepositoryInterface;
@@ -31,6 +33,7 @@ use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Exception\MailException;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Framework\Phrase;
 use Magento\Framework\Webapi\Exception as WebapiException;
 use Magento\Framework\Validator\EmailAddress;
@@ -99,6 +102,21 @@ class NewsletterManagementTest extends TestCase
     private $confirmationSender;
 
     /**
+     * @var CustomerWebsiteValidator|MockObject
+     */
+    private $customerWebsiteValidator;
+
+    /**
+     * @var bool
+     */
+    private $isStoreActive = true;
+
+    /**
+     * @var bool
+     */
+    private $isLockFree = true;
+
+    /**
      * Settings by path. Read only with the ID of the store view or of the website of the request.
      *
      * @var bool[]
@@ -129,6 +147,11 @@ class NewsletterManagementTest extends TestCase
 
         $this->guestRequestValidator = $this->createMock(GuestRequestValidator::class);
         $this->confirmationSender = $this->createMock(UnsubscribeConfirmationSender::class);
+        $this->customerWebsiteValidator = $this->createMock(CustomerWebsiteValidator::class);
+        $lockManager = $this->createMock(LockManagerInterface::class);
+        $lockManager->method('lock')->willReturnCallback(function (): bool {
+            return $this->isLockFree;
+        });
 
         $scopeConfig = $this->createMock(ScopeConfigInterface::class);
         $scopeConfig->method('isSetFlag')->willReturnCallback(
@@ -153,7 +176,9 @@ class NewsletterManagementTest extends TestCase
             $this->customerRepository,
             $this->logger,
             $this->guestRequestValidator,
-            $this->confirmationSender
+            $this->confirmationSender,
+            $this->customerWebsiteValidator,
+            new SubscriptionLock($lockManager)
         );
     }
 
@@ -242,6 +267,55 @@ class NewsletterManagementTest extends TestCase
         $this->subscriptionManager->expects($this->never())->method('subscribe');
 
         $message = 'There was a problem with the subscription: The newsletter is not available in this store.';
+        $this->assertResult(false, $message, $this->management->subscribeByCustomerId(self::CUSTOMER_ID));
+        $this->assertResult(false, $message, $this->management->subscribeByCustomerEmail(self::EMAIL));
+    }
+
+    public function testDisabledStoreViewAcceptsNoNewSubscription(): void
+    {
+        $this->useStore();
+        $this->isStoreActive = false;
+        $this->subscriptionManager->expects($this->never())->method('subscribeCustomer');
+        $this->subscriptionManager->expects($this->never())->method('subscribe');
+
+        $message = 'There was a problem with the subscription: The newsletter is not available in this store.';
+        $this->assertResult(false, $message, $this->management->subscribeByCustomerId(self::CUSTOMER_ID));
+        $this->assertResult(false, $message, $this->management->subscribeByCustomerEmail(self::EMAIL));
+    }
+
+    public function testCustomerOfAnotherWebsiteChangesNothing(): void
+    {
+        $this->useStore();
+        $this->customerWebsiteValidator->method('validate')
+            ->willThrowException(new LocalizedException(new Phrase('Another website.')));
+        $this->subscriptionManager->expects($this->never())->method('subscribeCustomer');
+        $this->subscriptionManager->expects($this->never())->method('unsubscribeCustomer');
+
+        $message = 'There was a problem with the subscription: Another website.';
+        $this->assertResult(false, $message, $this->management->subscribeByCustomerId(self::CUSTOMER_ID));
+        $this->assertResult(false, $message, $this->management->unsubscribeByCustomerId(self::CUSTOMER_ID));
+    }
+
+    public function testCustomerOfAnotherWebsiteReadsNothing(): void
+    {
+        $this->useStore();
+        $this->customerWebsiteValidator->method('validate')
+            ->willThrowException(new LocalizedException(new Phrase('Another website.')));
+        $this->subscriberResource->expects($this->never())->method('loadByCustomerId');
+        $this->subscriberResource->expects($this->never())->method('loadBySubscriberEmail');
+
+        $this->expectException(LocalizedException::class);
+        $this->management->getSubscriptionByCustomerId(self::CUSTOMER_ID);
+    }
+
+    public function testSimultaneousRequestsForTheSamePersonAreRefused(): void
+    {
+        $this->useStore();
+        $this->isLockFree = false;
+        $this->subscriptionManager->expects($this->never())->method('subscribeCustomer');
+        $this->subscriptionManager->expects($this->never())->method('subscribe');
+
+        $message = 'There was a problem with the subscription: Another request is in progress. Please try again.';
         $this->assertResult(false, $message, $this->management->subscribeByCustomerId(self::CUSTOMER_ID));
         $this->assertResult(false, $message, $this->management->subscribeByCustomerEmail(self::EMAIL));
     }
@@ -609,6 +683,9 @@ class NewsletterManagementTest extends TestCase
         $store = $this->createMock(StoreInterface::class);
         $store->method('getId')->willReturn((string) self::STORE_ID);
         $store->method('getWebsiteId')->willReturn((string) self::WEBSITE_ID);
+        $store->method('getIsActive')->willReturnCallback(function (): bool {
+            return $this->isStoreActive;
+        });
         $this->storeResolver->method('resolve')->with($storeId)->willReturn($store);
     }
 

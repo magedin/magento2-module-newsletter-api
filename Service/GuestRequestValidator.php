@@ -27,6 +27,8 @@ use Magento\Store\Model\StoreManagerInterface;
  */
 class GuestRequestValidator
 {
+    private const HTTP_TOO_MANY_REQUESTS = 429;
+
     /**
      * @var Config
      */
@@ -135,7 +137,7 @@ class GuestRequestValidator
             throw new WebapiException(
                 __('Too many requests. Please try again later.'),
                 0,
-                WebapiException::HTTP_TOO_MANY_REQUESTS
+                self::HTTP_TOO_MANY_REQUESTS
             );
         }
     }

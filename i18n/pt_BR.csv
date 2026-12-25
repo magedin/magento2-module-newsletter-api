@@ -34,3 +34,5 @@
 "Same Answer for Every Email Address","Mesma Resposta para Todos os E-mails"
 "The answer does not reveal who is subscribed or has an account.","A resposta não revela quem está inscrito ou tem uma conta."
 "Works only when ""Enable for Newsletter Subscription"" is set in Security > Google reCAPTCHA Storefront. Apps must send the token in the X-ReCaptcha header.","Funciona apenas quando ""Enable for Newsletter Subscription"" está configurado em Security > Google reCAPTCHA Storefront. Os aplicativos precisam enviar o token no cabeçalho X-ReCaptcha."
+"This account belongs to another website. Use one of its store views.","Esta conta pertence a outro site. Use uma das visões de loja dele."
+"Another request is in progress. Please try again.","Outra requisição está em andamento. Tente novamente."
